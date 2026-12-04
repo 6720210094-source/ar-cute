@@ -25,11 +25,107 @@
         this.count = 0;
         this.model = this.el.querySelector('[gltf-model]') || this.el;
         this.clips = [];
+        this.initialScale = { ...this.model.getAttribute('scale') };
+        this.holdDuration = 1200;
+        this.holdThreshold = 300;
+        this.doubleClickDelay = 350;
+        this.isHolding = false;
+        this.suppressNextClick = false;
+        this.onPress = () => this.startHold();
+        this.onRelease = () => this.endHold();
+        this.el.addEventListener('mousedown', this.onPress);
+        this.el.addEventListener('mouseup', this.onRelease);
+        document.addEventListener('mouseup', this.onRelease);
+        document.addEventListener('pointerup', this.onRelease);
+        document.addEventListener('pointercancel', this.onRelease);
+        document.addEventListener('touchend', this.onRelease);
+        document.addEventListener('touchcancel', this.onRelease);
         this.model.addEventListener('model-loaded', e => {
           this.clips = (e.detail.model.animations || []).map(a => a.name);
           window.LAB.modelInfo(e.detail.model, this.clips);
         });
-        this.el.addEventListener('click', () => this.act());
+        this.onClick = () => {
+          if (this.isHolding && performance.now() - this.holdStartedAt >= this.holdThreshold) {
+            this.endHold();
+            return;
+          }
+          if (this.suppressNextClick) {
+            this.suppressNextClick = false;
+            clearTimeout(this.suppressTimer);
+            return;
+          }
+          if (this.clickTimer) {
+            clearTimeout(this.clickTimer);
+            this.clickTimer = null;
+            this.grow();
+            return;
+          }
+          this.clickTimer = setTimeout(() => {
+            this.clickTimer = null;
+            this.act();
+          }, this.doubleClickDelay);
+        };
+        this.el.addEventListener('click', this.onClick);
+      },
+      remove: function () {
+        this.endHold();
+        clearTimeout(this.suppressTimer);
+        clearTimeout(this.clickTimer);
+        this.el.removeEventListener('mousedown', this.onPress);
+        this.el.removeEventListener('mouseup', this.onRelease);
+        this.el.removeEventListener('click', this.onClick);
+        document.removeEventListener('mouseup', this.onRelease);
+        document.removeEventListener('pointerup', this.onRelease);
+        document.removeEventListener('pointercancel', this.onRelease);
+        document.removeEventListener('touchend', this.onRelease);
+        document.removeEventListener('touchcancel', this.onRelease);
+      },
+      startHold: function () {
+        if (this.isHolding) return;
+        clearTimeout(this.clickTimer);
+        this.isHolding = true;
+        this.holdStartedAt = performance.now();
+        this.holdStartScale = { ...this.model.getAttribute('scale') };
+        this.holdMinScale = Object.fromEntries(
+          Object.entries(this.initialScale).map(([axis, value]) => [axis, value * 0.25])
+        );
+        this.shrinkOnHold();
+      },
+      shrinkOnHold: function () {
+        const progress = Math.min((performance.now() - this.holdStartedAt) / this.holdDuration, 1);
+        const scale = Object.fromEntries(
+          Object.keys(this.initialScale).map(axis => [
+            axis,
+            Math.max(this.holdMinScale[axis], this.holdStartScale[axis] +
+              (this.holdMinScale[axis] - this.holdStartScale[axis]) * progress)
+          ])
+        );
+        this.model.setAttribute('scale', scale);
+        if (this.isHolding && progress < 1) {
+          this.holdFrame = requestAnimationFrame(() => this.shrinkOnHold());
+        }
+      },
+      endHold: function () {
+        if (!this.isHolding) return;
+        this.isHolding = false;
+        cancelAnimationFrame(this.holdFrame);
+        this.suppressNextClick = performance.now() - this.holdStartedAt >= this.holdThreshold;
+        if (this.suppressNextClick) {
+          this.suppressTimer = setTimeout(() => { this.suppressNextClick = false; }, 0);
+        }
+      },
+      grow: function () {
+        const scale = this.model.getAttribute('scale');
+        const nextScale = Object.fromEntries(
+          Object.keys(this.initialScale).map(axis => [axis, scale[axis] * 1.2])
+        );
+        this.model.setAttribute('scale', nextScale);
+        this.playSound();
+      },
+      playSound: function () {
+        if (!this.data.sound || !window.LAB.soundOn) return;
+        const audio = document.querySelector(this.data.sound);
+        if (audio) { audio.currentTime = 0; audio.play().catch(() => {}); }
       },
       act: function () {
         const d = this.data, model = this.model;
@@ -56,10 +152,7 @@
         }
 
         // 2) เสียง + 3) คำบรรยาย
-        if (d.sound && window.LAB.soundOn) {
-          const a = document.querySelector(d.sound);
-          if (a) { a.currentTime = 0; a.play().catch(() => {}); }
-        }
+        this.playSound();
         if (d.caption) window.LAB.caption(d.caption);
       }
     });
@@ -89,7 +182,7 @@
 <body>
   <!-- ⑥ แก้ได้: ข้อความแนะนำผู้ใช้ (UI) · เขียนภาษาไทยได้ -->
   <div id="hud" data-scan="📷 ส่องกล้องไปที่ <b>การ์ดแมว</b> ให้เห็นทั้งใบ"
-                data-found="เจอการ์ดแล้ว! <b>แตะที่แมว</b> เพื่อเล่นกับมัน">กำลังเปิดกล้อง… (กด "อนุญาต" ถ้าเบราว์เซอร์ถาม)</div>
+                data-found="เจอการ์ดแล้ว! <b>แตะ</b> เพื่อเล่น · <b>กดค้าง</b> เพื่อย่อ · <b>แตะ 2 ครั้ง</b> เพื่อขยาย">กำลังเปิดกล้อง… (กด "อนุญาต" ถ้าเบราว์เซอร์ถาม)</div>
   <div id="cc" role="status" aria-live="polite"></div>
   <div id="debug"></div>
 
